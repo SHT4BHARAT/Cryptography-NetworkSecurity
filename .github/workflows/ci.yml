@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Every HTML page must reference files that actually exist.
+      - name: Check local assets referenced by HTML
+        run: |
+          node -e 'const fs=require("fs"),p=require("path");const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.name==="node_modules"||e.name===".git"?[]:e.isDirectory()?walk(p.join(d,e.name)):[p.join(d,e.name)]);let html=0,miss=0;for(const f of walk(".")){if(!f.endsWith(".html"))continue;html++;const s=fs.readFileSync(f,"utf8");for(const m of s.matchAll(/(?:src|href)="([^"#:]+)"/g)){const t=m[1].split("?")[0];if(t.startsWith("/")||t.startsWith("http"))continue;const r=p.resolve(p.dirname(f),t);if(!fs.existsSync(r)&&!fs.existsSync(r+".html")){console.log("missing:",f,"->",m[1]);miss++}}}console.log("html files:",html,"missing refs:",miss);process.exit(miss?1:0)'
+
+      - name: Syntax-check every JS file
+        run: |
+          fail=0
+          while IFS= read -r f; do node --check "$f" || fail=1; done < <(find . -name "*.js" -not -path "./node_modules/*" -not -path "./.git/*")
+          exit $fail
